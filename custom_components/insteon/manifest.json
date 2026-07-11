@@ -1,0 +1,42 @@
+{
+  "domain": "insteon",
+  "name": "Insteon (Multi-Hub)",
+  "after_dependencies": [
+    "panel_custom"
+  ],
+  "codeowners": [
+    "@teharris1",
+    "@ssyrell"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "usb",
+    "websocket_api"
+  ],
+  "dhcp": [
+    {
+      "macaddress": "000EF3*"
+    },
+    {
+      "registered_devices": true
+    }
+  ],
+  "documentation": "https://github.com/patchg/insteon-multihub",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "loggers": [
+    "pyinsteon",
+    "pypubsub"
+  ],
+  "requirements": [
+    "pyinsteon @ git+https://github.com/patchg/pyinsteon.git@feat/multi-modem",
+    "insteon-frontend-home-assistant==0.6.2"
+  ],
+  "usb": [
+    {
+      "vid": "10BF"
+    }
+  ],
+  "version": "2026.7.0"
+}
