@@ -94,6 +94,7 @@ SRV_HOUSECODE = "housecode"
 SRV_SCENE_ON = "scene_on"
 SRV_SCENE_OFF = "scene_off"
 SRV_ADD_DEFAULT_LINKS = "add_default_links"
+SRV_REFRESH_DEVICE_STATUS = "refresh_device_status"
 
 SIGNAL_LOAD_ALDB = "load_aldb"
 SIGNAL_PRINT_ALDB = "print_aldb"

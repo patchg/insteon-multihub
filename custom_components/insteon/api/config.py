@@ -13,7 +13,7 @@ import voluptuous_serialize
 
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ADDRESS, CONF_DEVICE
+from homeassistant.const import CONF_ADDRESS, CONF_DEVICE, CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -64,9 +64,23 @@ class DeviceOverride(TypedDict):
     subcat: str
 
 
-def get_insteon_config_entry(hass: HomeAssistant) -> ConfigEntry:
-    """Return the Insteon configuration entry."""
-    return hass.config_entries.async_entries(DOMAIN)[0]
+def get_insteon_config_entry(
+    hass: HomeAssistant, entry_id: str | None = None
+) -> ConfigEntry:
+    """Return an Insteon configuration entry.
+
+    Multi-hub: pass ``entry_id`` to select a specific hub. Without it,
+    returns the first entry (legacy single-hub / panel default).
+    """
+    entries = hass.config_entries.async_entries(DOMAIN)
+    if not entries:
+        raise ValueError("No Insteon config entries")
+    if entry_id:
+        for entry in entries:
+            if entry.entry_id == entry_id:
+                return entry
+        raise ValueError(f"No Insteon config entry {entry_id}")
+    return entries[0]
 
 
 def add_x10_device(hass: HomeAssistant, x10_device: X10DeviceConfig):
@@ -344,3 +358,34 @@ async def websocket_get_unknown_devices(
         if status == LinkStatus.MISSING_TARGET
     }
     connection.send_result(msg[ID], unknown_devices)
+
+
+@websocket_api.websocket_command({vol.Required(TYPE): "insteon/hubs/list"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_list_hubs(
+    hass: HomeAssistant,
+    connection: websocket_api.connection.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """List all multi-hub Insteon stacks (for panel hub selector).
+
+    Returns one object per config entry with modem identity and device count.
+    """
+    hubs = []
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        stack = runtime.get_stack(entry.entry_id)
+        modem = stack.modem if stack else None
+        hubs.append(
+            {
+                "config_entry_id": entry.entry_id,
+                "title": entry.title,
+                "host": entry.data.get(CONF_HOST) or entry.data.get(CONF_DEVICE),
+                "port": entry.data.get("port"),
+                "modem_address": str(modem.address) if modem else None,
+                "connected": bool(modem and getattr(modem, "connected", False)),
+                "device_count": len(list(stack.devices)) if stack else 0,
+                "is_default_panel_hub": stack is runtime.first_stack(),
+            }
+        )
+    connection.send_result(msg[ID], hubs)

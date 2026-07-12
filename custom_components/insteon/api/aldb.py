@@ -54,12 +54,16 @@ async def async_aldb_record_to_dict(dev_registry, record, dirty=False):
 
 
 async def async_reload_and_save_aldb(hass, device):
-    """Add default links to an Insteon device."""
-    if runtime.is_modem(device):
-        await device.aldb.async_load()
-    else:
-        await device.aldb.async_load(refresh=True)
+    """Reload ALDB for a device/modem and persist that stack's cache."""
     stack = runtime.stack_for_address(device.address) or runtime.first_stack()
+    if stack is None:
+        return
+    # Modem ALDB reads are modem-scoped and require MODEM_CONTEXT under multi-hub.
+    with stack.modem_context():
+        if runtime.is_modem(device):
+            await device.aldb.async_load()
+        else:
+            await device.aldb.async_load(refresh=True)
     await stack.async_save(workdir=hass.config.config_dir)
 
 

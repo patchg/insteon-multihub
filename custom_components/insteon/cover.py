@@ -73,21 +73,23 @@ class InsteonCoverEntity(InsteonEntity, CoverEntity):
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
-        """Open cover."""
-        await self._insteon_device.async_open()
+        """Open cover (serialized per modem)."""
+        await self._async_modem_command(self._insteon_device.async_open())
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
-        """Close cover."""
-        await self._insteon_device.async_close()
+        """Close cover (serialized per modem)."""
+        await self._async_modem_command(self._insteon_device.async_close())
 
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
-        """Set the cover position."""
+        """Set the cover position (serialized per modem)."""
         position = int(kwargs[ATTR_POSITION] * 255 / 100)
         if position == 0:
-            await self._insteon_device.async_close()
+            await self._async_modem_command(self._insteon_device.async_close())
         else:
-            await self._insteon_device.async_open(
-                open_level=position, group=self._insteon_device_group.group
+            await self._async_modem_command(
+                self._insteon_device.async_open(
+                    open_level=position, group=self._insteon_device_group.group
+                )
             )

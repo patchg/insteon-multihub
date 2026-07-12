@@ -248,6 +248,10 @@
         }
       },
       "name": "X10 all units off"
+    },
+    "refresh_device_status": {
+      "description": "Queries every non-battery Insteon device for its current on/off/brightness state and updates Home Assistant. Use after hub scenes or wall-switch changes when the dashboard looks out of date. May take a minute on a large network.",
+      "name": "Refresh device status"
     }
   }
 }

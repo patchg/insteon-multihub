@@ -77,20 +77,26 @@ class InsteonDimmerEntity(InsteonEntity, LightEntity):
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn light on."""
+        """Turn light on (serialized per modem for multi-entity scenes)."""
         brightness: int | None = None
         if ATTR_BRIGHTNESS in kwargs:
             brightness = int(kwargs[ATTR_BRIGHTNESS])
         elif self._insteon_device_group.group == 1:
             brightness = self.get_device_property(ON_LEVEL)
         if brightness:
-            await self._insteon_device.async_on(
-                on_level=brightness, group=self._insteon_device_group.group
+            await self._async_modem_command(
+                self._insteon_device.async_on(
+                    on_level=brightness, group=self._insteon_device_group.group
+                )
             )
         else:
-            await self._insteon_device.async_on(group=self._insteon_device_group.group)
+            await self._async_modem_command(
+                self._insteon_device.async_on(group=self._insteon_device_group.group)
+            )
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn light off."""
-        await self._insteon_device.async_off(self._insteon_device_group.group)
+        """Turn light off (serialized per modem for multi-entity scenes)."""
+        await self._async_modem_command(
+            self._insteon_device.async_off(self._insteon_device_group.group)
+        )

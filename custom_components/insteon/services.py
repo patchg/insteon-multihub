@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 import logging
 
 from pyinsteon.address import Address
@@ -10,10 +11,8 @@ from pyinsteon.managers.link_manager import (
     async_enter_linking_mode,
     async_enter_unlinking_mode,
 )
-from pyinsteon.managers.scene_manager import (
-    async_trigger_scene_off,
-    async_trigger_scene_on,
-)
+from pyinsteon.handlers.send_all_link_off import SendAllLinkOffCommandHandler
+from pyinsteon.handlers.send_all_link_on import SendAllLinkOnCommandHandler
 from pyinsteon.managers.x10_manager import (
     async_x10_all_lights_off,
     async_x10_all_lights_on,
@@ -66,6 +65,7 @@ from .const import (
     SRV_LOAD_DB_RELOAD,
     SRV_PRINT_ALDB,
     SRV_PRINT_IM_ALDB,
+    SRV_REFRESH_DEVICE_STATUS,
     SRV_SCENE_OFF,
     SRV_SCENE_ON,
     SRV_X10_ALL_LIGHTS_OFF,
@@ -88,7 +88,11 @@ _LOGGER = logging.getLogger(__name__)
 
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:  # noqa: C901
-    """Register services used by insteon component."""
+    """Register services used by insteon component (once per HA process)."""
+
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    if domain_data.get("services_registered"):
+        return
 
     save_lock = asyncio.Lock()
 
@@ -164,17 +168,151 @@ def async_setup_services(hass: HomeAssistant) -> None:  # noqa: C901
         with runtime.first_stack().modem_context():
             await async_x10_all_lights_on(housecode)
 
-    async def async_srv_scene_on(service: ServiceCall) -> None:
-        """Trigger an INSTEON scene ON."""
+    def _stack_for_modem_service(service: ServiceCall):
+        """Resolve stack for modem-scoped services (multi-hub)."""
+        entry_id = service.data.get("config_entry_id")
+        host = service.data.get("host")
+        if entry_id:
+            stack = runtime.get_stack(entry_id)
+            if stack is not None:
+                return stack
+        if host:
+            for entry in hass.config_entries.async_entries(DOMAIN):
+                if entry.data.get("host") == host:
+                    stack = runtime.get_stack(entry.entry_id)
+                    if stack is not None:
+                        return stack
+        return runtime.first_stack()
+
+    async def _async_trigger_all_link(
+        service: ServiceCall, *, turn_on: bool
+    ) -> None:
+        """Fire modem all-link ON/OFF without blocking on post-scene status.
+
+        pyinsteon's ``async_trigger_scene_*`` waits to status-poll every
+        responder after the all-link. On Hub 2 / RF that often hangs for
+        ~2 minutes. Toggle scripts use ``mode: single``, so a second tap
+        (OFF) is ignored while the first call is still stuck — looking
+        like "scene won't turn off".
+
+        We send the all-link immediately (under the per-modem command lock),
+        return, then refresh responder status in the background with a
+        short per-device timeout.
+        """
         group = service.data.get(SRV_ALL_LINK_GROUP)
-        with runtime.first_stack().modem_context():
-            await async_trigger_scene_on(group)
+        stack = _stack_for_modem_service(service)
+        if stack is None:
+            _LOGGER.error(
+                "No Insteon stack available for scene_%s",
+                "on" if turn_on else "off",
+            )
+            return
+
+        handler = (
+            SendAllLinkOnCommandHandler()
+            if turn_on
+            else SendAllLinkOffCommandHandler()
+        )
+
+        async with runtime.stack_command_lock(stack):
+            with stack.modem_context():
+                result = await handler.async_send(group=group)
+        _LOGGER.debug(
+            "Insteon scene group %s %s on %s -> %s",
+            group,
+            "ON" if turn_on else "OFF",
+            entry_host_label(service, stack),
+            result,
+        )
+
+        hass.async_create_task(
+            _async_refresh_scene_devices(stack, group),
+            name=f"insteon-scene-status-{group}-{'on' if turn_on else 'off'}",
+        )
+
+    def entry_host_label(service: ServiceCall, stack) -> str:
+        return (
+            service.data.get("host")
+            or service.data.get("config_entry_id")
+            or getattr(stack, "modem_id", "?")
+        )
+
+    async def _async_refresh_scene_devices(stack, group: int) -> None:
+        """Best-effort status refresh for devices linked to a scene group."""
+        await asyncio.sleep(1.5)
+        devices = stack.devices
+        modem = devices.modem
+        if modem is None:
+            return
+        # Prefer responders listed in the modem ALDB for this group.
+        targets: list = []
+        try:
+            for rec in modem.aldb.find(
+                group=group, is_controller=True, in_use=True
+            ):
+                device = devices.get(rec.target)
+                if device is not None and device is not modem:
+                    targets.append(device)
+        except Exception:  # noqa: BLE001
+            targets = []
+        if not targets:
+            # Fallback: all non-battery devices on this stack.
+            targets = [
+                devices[addr]
+                for addr in list(devices)
+                if devices[addr] is not modem
+                and not getattr(devices[addr], "is_battery", False)
+            ]
+        for device in targets:
+            try:
+                async with runtime.modem_command_lock(device.address):
+                    with stack.modem_context():
+                        with suppress(AttributeError, asyncio.TimeoutError):
+                            await asyncio.wait_for(device.async_status(), timeout=8)
+            except Exception:  # noqa: BLE001 — never fail the background job
+                _LOGGER.debug(
+                    "Scene status refresh failed for %s",
+                    getattr(device, "address", device),
+                    exc_info=True,
+                )
+
+    async def async_srv_scene_on(service: ServiceCall) -> None:
+        """Trigger an INSTEON scene ON on a specific hub (or first hub)."""
+        await _async_trigger_all_link(service, turn_on=True)
 
     async def async_srv_scene_off(service: ServiceCall) -> None:
-        """Trigger an INSTEON scene ON."""
-        group = service.data.get(SRV_ALL_LINK_GROUP)
-        with runtime.first_stack().modem_context():
-            await async_trigger_scene_off(group)
+        """Trigger an INSTEON scene OFF on a specific hub (or first hub)."""
+        await _async_trigger_all_link(service, turn_on=False)
+
+    async def async_srv_refresh_device_status(service: ServiceCall) -> None:
+        """Query current on/off/level status from every non-battery Insteon device.
+
+        Used after hub scenes or wall control when HA entity state has drifted.
+        Runs sequentially (protocol is not concurrent-safe). May take a minute
+        on a large network.
+        """
+        count = 0
+        errors = 0
+        for stack, address, device in runtime.all_devices():
+            if runtime.is_modem(device):
+                continue
+            if getattr(device, "is_battery", False):
+                continue
+            try:
+                with stack.modem_context():
+                    with suppress(AttributeError):
+                        await device.async_status()
+                        count += 1
+            except Exception:  # noqa: BLE001 — one failed device must not abort all
+                errors += 1
+                _LOGGER.warning(
+                    "Failed to refresh status for Insteon device %s", address
+                )
+        _LOGGER.info(
+            "Insteon status refresh finished: %s devices queried, %s errors",
+            count,
+            errors,
+        )
 
     @callback
     def async_add_default_links(service: ServiceCall) -> None:
@@ -293,6 +431,9 @@ def async_setup_services(hass: HomeAssistant) -> None:  # noqa: C901
     hass.services.async_register(
         DOMAIN, SRV_SCENE_OFF, async_srv_scene_off, schema=TRIGGER_SCENE_SCHEMA
     )
+    hass.services.async_register(
+        DOMAIN, SRV_REFRESH_DEVICE_STATUS, async_srv_refresh_device_status, schema=None
+    )
 
     async_register_admin_service(
         hass,
@@ -314,4 +455,5 @@ def async_setup_services(hass: HomeAssistant) -> None:  # noqa: C901
     async_dispatcher_connect(
         hass, SIGNAL_REMOVE_INSTEON_DEVICE, async_remove_insteon_device
     )
+    domain_data["services_registered"] = True
     _LOGGER.debug("Insteon Services registered")

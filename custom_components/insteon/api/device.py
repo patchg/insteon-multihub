@@ -91,6 +91,8 @@ async def websocket_get_device(
         vol.Required(TYPE): "insteon/device/add",
         vol.Required(MULTIPLE): bool,
         vol.Optional(DEVICE_ADDRESS): str,
+        vol.Optional("config_entry_id"): str,
+        vol.Optional("modem_address"): str,
     }
 )
 @websocket_api.require_admin
@@ -100,7 +102,16 @@ async def websocket_add_device(
     connection: websocket_api.connection.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Add one or more Insteon devices."""
+    """Add one or more Insteon devices on a specific hub (multi-hub)."""
+
+    stack = runtime.resolve_stack(
+        entry_id=msg.get("config_entry_id"),
+        modem_address=msg.get("modem_address"),
+        address=msg.get(DEVICE_ADDRESS),
+    )
+    if stack is None:
+        connection.send_error(msg[ID], "no_modem", "No Insteon modem configured")
+        return
 
     @callback
     def linking_complete(address: str, action: DeviceAction):
@@ -117,7 +128,6 @@ async def websocket_add_device(
         stack.devices.unsubscribe(linking_complete)
 
     connection.subscriptions[msg["id"]] = async_cleanup
-    stack = runtime.first_stack()
     stack.devices.subscribe(linking_complete)
 
     async for address in stack.devices.async_add_device(
@@ -129,7 +139,13 @@ async def websocket_add_device(
     connection.send_result(msg[ID])
 
 
-@websocket_api.websocket_command({vol.Required(TYPE): "insteon/device/add/cancel"})
+@websocket_api.websocket_command(
+    {
+        vol.Required(TYPE): "insteon/device/add/cancel",
+        vol.Optional("config_entry_id"): str,
+        vol.Optional("modem_address"): str,
+    }
+)
 @websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_cancel_add_device(
@@ -137,9 +153,16 @@ async def websocket_cancel_add_device(
     connection: websocket_api.connection.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Cancel the Insteon all-linking process."""
-    with runtime.first_stack().modem_context():
-        await runtime.first_stack().devices.async_cancel_all_linking()
+    """Cancel the Insteon all-linking process on a specific hub."""
+    stack = runtime.resolve_stack(
+        entry_id=msg.get("config_entry_id"),
+        modem_address=msg.get("modem_address"),
+    )
+    if stack is None:
+        connection.send_error(msg[ID], "no_modem", "No Insteon modem configured")
+        return
+    with stack.modem_context():
+        await stack.devices.async_cancel_all_linking()
     connection.send_result(msg[ID])
 
 

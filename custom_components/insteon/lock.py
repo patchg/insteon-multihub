@@ -52,10 +52,10 @@ class InsteonLockEntity(InsteonEntity, LockEntity):
 
     @override
     async def async_lock(self, **kwargs: Any) -> None:
-        """Lock the device."""
-        await self._insteon_device.async_lock()
+        """Lock the device (serialized per modem)."""
+        await self._async_modem_command(self._insteon_device.async_lock())
 
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
-        """Unlock the device."""
-        await self._insteon_device.async_unlock()
+        """Unlock the device (serialized per modem)."""
+        await self._async_modem_command(self._insteon_device.async_unlock())

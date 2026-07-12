@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Any, override
@@ -50,10 +51,12 @@ async def _async_connect(**kwargs) -> str | None:
     probe = InsteonStack(modem_id=f"probe_{id(kwargs):x}")
     modem_address: str | None = None
     try:
-        await probe.async_connect(**kwargs)
+        # Bound the probe so a multi-modem routing miss cannot leave the
+        # config-flow UI spinning forever (cannot_connect is preferable).
+        await asyncio.wait_for(probe.async_connect(**kwargs), timeout=45)
         if probe.modem is not None:
             modem_address = str(probe.modem.address)
-    except ConnectionError:
+    except (ConnectionError, TimeoutError, asyncio.TimeoutError):
         _LOGGER.error("Could not connect to Insteon modem")
         return None
     finally:

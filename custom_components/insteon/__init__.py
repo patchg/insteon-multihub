@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import suppress
 import logging
 
@@ -71,82 +72,145 @@ async def async_get_device_config(hass, config_entry, stack):
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up an Insteon entry."""
+    """Set up an Insteon entry.
 
-    api.async_load_api(hass)
-    await api.async_register_insteon_frontend(
-        hass, entry.options.get(CONF_DEV_PATH) or None
+    Multi-hub: HA starts each config entry concurrently. Domain-shared
+    registration (frontend panel, static paths, services) and modem connect
+    must be serialized/idempotent or the second hub fails with setup_error
+    until a manual reload.
+    """
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    setup_lock: asyncio.Lock = domain_data.setdefault(
+        "setup_lock", asyncio.Lock()
+    )
+    connect_lock: asyncio.Lock = domain_data.setdefault(
+        "connect_lock", asyncio.Lock()
     )
 
-    stack = runtime.register_stack(entry.entry_id)
-    entry.runtime_data = stack
-    devices = stack.devices
-
-    if not devices.modem:
-        try:
-            await stack.async_connect(**entry.data)
-        except ConnectionError as exception:
-            _LOGGER.error("Could not connect to Insteon modem")
-            runtime.remove_stack(entry.entry_id)
-            raise ConfigEntryNotReady from exception
-
-    async def _close_connection(*args):
-        await stack.async_close()
-
-    entry.async_on_unload(
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _close_connection)
+    _LOGGER.info(
+        "Setting up Insteon entry %s (%s)",
+        entry.title,
+        entry.entry_id[-6:],
     )
 
-    await stack.async_load(
-        workdir=hass.config.config_dir, id_devices=0, load_modem_aldb=0
-    )
+    try:
+        # Shared once-per-process pieces under a lock (TOCTOU-safe).
+        async with setup_lock:
+            api.async_load_api(hass)
+            await api.async_register_insteon_frontend(
+                hass, entry.options.get(CONF_DEV_PATH) or None
+            )
+            async_setup_services(hass)
 
-    for device_override in entry.options.get(CONF_OVERRIDE, []):
-        # Override the device default capabilities for a specific address
-        address = device_override.get("address")
-        if not devices.get(address):
-            cat = device_override[CONF_CAT]
-            subcat = device_override[CONF_SUBCAT]
-            devices.set_id(address, cat, subcat, 0)
+        stack = runtime.register_stack(entry.entry_id)
+        entry.runtime_data = stack
+        devices = stack.devices
 
-    for device in entry.options.get(CONF_X10, []):
-        housecode = device.get(CONF_HOUSECODE)
-        unitcode = device.get(CONF_UNITCODE)
-        x10_type = "on_off"
-        steps = device.get(CONF_DIM_STEPS, 22)
-        if device.get(CONF_PLATFORM) == "light":
-            x10_type = "dimmable"
-        elif device.get(CONF_PLATFORM) == "binary_sensor":
-            x10_type = "sensor"
-        _LOGGER.debug(
-            "Adding X10 device to Insteon: %s %d %s", housecode, unitcode, x10_type
+        if not devices.modem:
+            try:
+                # Serialize modem connect across hubs: concurrent
+                # get_configuration / outbound registration has hung or
+                # raced on multi-hub cold boot.
+                async with connect_lock:
+                    await asyncio.wait_for(
+                        stack.async_connect(**entry.data), timeout=60
+                    )
+            except (ConnectionError, TimeoutError, asyncio.TimeoutError) as exception:
+                _LOGGER.error(
+                    "Could not connect to Insteon modem for %s (%s): %s",
+                    entry.title,
+                    entry.data.get("host") or entry.data.get("device"),
+                    exception,
+                )
+                runtime.remove_stack(entry.entry_id)
+                raise ConfigEntryNotReady(
+                    f"Could not connect to Insteon modem ({entry.title})"
+                ) from exception
+
+        async def _close_connection(*args):
+            await stack.async_close()
+
+        entry.async_on_unload(
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _close_connection)
         )
-        device = devices.add_x10_device(housecode, unitcode, x10_type, steps)
 
-    create_insteon_device(hass, devices.modem, entry.entry_id)
+        # Load device cache one hub at a time (shared protocol path).
+        async with connect_lock:
+            await stack.async_load(
+                workdir=hass.config.config_dir, id_devices=0, load_modem_aldb=0
+            )
 
-    await hass.config_entries.async_forward_entry_setups(entry, INSTEON_PLATFORMS)
+        for device_override in entry.options.get(CONF_OVERRIDE, []):
+            # Override the device default capabilities for a specific address
+            address = device_override.get("address")
+            if not devices.get(address):
+                cat = device_override[CONF_CAT]
+                subcat = device_override[CONF_SUBCAT]
+                devices.set_id(address, cat, subcat, 0)
 
-    for address in devices:
-        device = devices[address]
-        platforms = get_device_platforms(device)
-        add_insteon_events(hass, device)
-        if not platforms:
-            create_insteon_device(hass, device, entry.entry_id)
+        for device in entry.options.get(CONF_X10, []):
+            housecode = device.get(CONF_HOUSECODE)
+            unitcode = device.get(CONF_UNITCODE)
+            x10_type = "on_off"
+            steps = device.get(CONF_DIM_STEPS, 22)
+            if device.get(CONF_PLATFORM) == "light":
+                x10_type = "dimmable"
+            elif device.get(CONF_PLATFORM) == "binary_sensor":
+                x10_type = "sensor"
+            _LOGGER.debug(
+                "Adding X10 device to Insteon: %s %d %s",
+                housecode,
+                unitcode,
+                x10_type,
+            )
+            device = devices.add_x10_device(housecode, unitcode, x10_type, steps)
 
-    _LOGGER.debug(
-        "Insteon device count for entry %s: %s", entry.entry_id, len(devices)
-    )
-    register_new_device_callback(hass, stack)
-    async_setup_services(hass)
+        if devices.modem is None:
+            runtime.remove_stack(entry.entry_id)
+            raise ConfigEntryNotReady(
+                f"Insteon modem missing after connect ({entry.title})"
+            )
 
-    entry.async_create_background_task(
-        hass,
-        async_get_device_config(hass, entry, stack),
-        f"insteon-get-device-config-{entry.entry_id}",
-    )
+        create_insteon_device(hass, devices.modem, entry.entry_id)
 
-    return True
+        await hass.config_entries.async_forward_entry_setups(entry, INSTEON_PLATFORMS)
+
+        for address in devices:
+            device = devices[address]
+            platforms = get_device_platforms(device)
+            add_insteon_events(hass, device)
+            if not platforms:
+                create_insteon_device(hass, device, entry.entry_id)
+
+        _LOGGER.info(
+            "Insteon entry %s ready: modem=%s devices=%s",
+            entry.entry_id[-6:],
+            devices.modem.address if devices.modem else None,
+            len(devices),
+        )
+        register_new_device_callback(hass, stack)
+
+        entry.async_create_background_task(
+            hass,
+            async_get_device_config(hass, entry, stack),
+            f"insteon-get-device-config-{entry.entry_id}",
+        )
+
+        return True
+    except ConfigEntryNotReady:
+        raise
+    except Exception as err:
+        # Never leave a second hub in permanent setup_error for a transient
+        # multi-hub race — surface as retryable NotReady with full context.
+        _LOGGER.exception(
+            "Unexpected error setting up Insteon entry %s (%s)",
+            entry.title,
+            entry.entry_id,
+        )
+        runtime.remove_stack(entry.entry_id)
+        raise ConfigEntryNotReady(
+            f"Insteon setup failed for {entry.title}: {err}"
+        ) from err
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

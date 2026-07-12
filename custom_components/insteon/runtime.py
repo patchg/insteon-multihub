@@ -8,6 +8,9 @@ address-oriented without threading entry ids everywhere.
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import logging
 
 from pyinsteon.insteon_stack import InsteonStack
@@ -15,6 +18,9 @@ from pyinsteon.insteon_stack import InsteonStack
 _LOGGER = logging.getLogger(__name__)
 
 _STACKS: dict[str, InsteonStack] = {}
+# One lock per modem so HA multi-entity scenes (parallel turn_on) serialize
+# device control over the Hub/PLM instead of racing command/ACK paths.
+_COMMAND_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 def register_stack(entry_id: str) -> InsteonStack:
@@ -44,10 +50,8 @@ def stacks() -> dict[str, InsteonStack]:
 def first_stack() -> InsteonStack | None:
     """Return the first registered stack.
 
-    Used for modem-scoped operations initiated without a device address
-    (e.g. the config panel's modem configuration). Known limitation:
-    the frontend panel manages the first hub until it grows a hub
-    selector (P5).
+    Used only as a last-resort fallback for modem-scoped operations that
+    do not specify an entry/modem. Prefer :func:`resolve_stack`.
     """
     return next(iter(_STACKS.values()), None)
 
@@ -66,6 +70,62 @@ def stack_for_address(address) -> InsteonStack | None:
     for stack in _STACKS.values():
         if stack.devices.get(address) is not None:
             return stack
+    return None
+
+
+def stack_for_modem_address(modem_address) -> InsteonStack | None:
+    """Return the stack whose modem has this Insteon address."""
+    if modem_address is None:
+        return None
+    want = str(modem_address).lower().replace(".", "")
+    for stack in _STACKS.values():
+        if stack.modem is None:
+            continue
+        if str(stack.modem.address).lower().replace(".", "") == want:
+            return stack
+    return None
+
+
+def resolve_stack(
+    *,
+    entry_id: str | None = None,
+    address=None,
+    modem_address=None,
+    host: str | None = None,
+    allow_fallback: bool = True,
+) -> InsteonStack | None:
+    """Resolve a stack for multi-hub operations.
+
+    Preference order:
+    1. Explicit config entry id (no silent fallback if missing)
+    2. Device address ownership
+    3. Modem Insteon address
+    4. first_stack() only when allow_fallback and no selector was given
+
+    When the caller *explicitly* requests a hub (entry_id / modem_address)
+    and that stack is not registered (setup_error / not loaded), return
+    None rather than quietly using another hub. Silent fallback is how
+    lab Configure/scenes looked like house data.
+    """
+    explicit = bool(entry_id or modem_address)
+    if entry_id:
+        stack = get_stack(entry_id)
+        if stack is not None:
+            return stack
+        if explicit:
+            return None
+    if address is not None:
+        stack = stack_for_address(address)
+        if stack is not None:
+            return stack
+    if modem_address is not None:
+        stack = stack_for_modem_address(modem_address)
+        if stack is not None:
+            return stack
+        if explicit:
+            return None
+    if allow_fallback and not explicit:
+        return first_stack()
     return None
 
 
@@ -92,3 +152,48 @@ def is_modem(device) -> bool:
         stack.modem is not None and device is stack.modem
         for stack in _STACKS.values()
     )
+
+
+def _lock_for_key(key: str) -> asyncio.Lock:
+    lock = _COMMAND_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _COMMAND_LOCKS[key] = lock
+    return lock
+
+
+def command_lock_for_address(address) -> asyncio.Lock:
+    """Return the per-modem lock used to serialize entity control commands."""
+    stack = stack_for_address(address)
+    key = stack.modem_id if stack is not None else "_fallback"
+    return _lock_for_key(key)
+
+
+def command_lock_for_stack(stack: InsteonStack | None) -> asyncio.Lock:
+    """Return the command lock for a known stack (modem-scoped ops)."""
+    if stack is None:
+        return _lock_for_key("_fallback")
+    return _lock_for_key(stack.modem_id)
+
+
+@asynccontextmanager
+async def modem_command_lock(address) -> AsyncIterator[None]:
+    """Serialize outbound control for the modem that owns ``address``.
+
+    Home Assistant fires multi-entity scene/service calls concurrently.
+    Hub 2 / pyinsteon command-ACK handling is effectively single-file per
+    modem; running many ``async_on``/``async_off`` at once drops ACKs and
+    leaves entities wrong. Holding this lock for the duration of one
+    device command makes multi-light HA scenes safe (sequential on wire).
+    """
+    lock = command_lock_for_address(address)
+    async with lock:
+        yield
+
+
+@asynccontextmanager
+async def stack_command_lock(stack: InsteonStack | None) -> AsyncIterator[None]:
+    """Serialize outbound control for an entire stack (all-link scenes)."""
+    lock = command_lock_for_stack(stack)
+    async with lock:
+        yield

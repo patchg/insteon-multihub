@@ -12,17 +12,25 @@ Requires a multi-modem **pyinsteon** fork:
 - Per-hub device cache (`insteon_devices_<entry_id>.json`)
 - Device commands routed to the correct modem (address ownership)
 - Entity `via_device` points at the owning hub
+- Dual-hub cold boot stabilized (serialized domain setup + modem connect)
+- Configure panel honors HA’s `?config_entry=` (iframe reads parent URL) so each hub shows its own devices
+- Configure panel **back** path returns to the multi-hub integrations screen
+- Per-modem command lock so multi-entity HA scenes serialize safely
+- `insteon.scene_on` / `scene_off` accept `config_entry_id` and/or `host` for non-first hubs
+- Scene services fire all-link immediately; status refresh runs in the background (no multi-minute hang)
+- Vendored multi-hub frontend under `insteon_frontend/`
 
 ## Limitations
 
-- Insteon config panel / linking / X10 broadcasts / scenes target the **first** loaded hub until a hub selector is added
-- Avoid simultaneous modem ALDB / linking ops on two hubs
-- **Insteon Hub 3 (BC01) beta is not supported** — Insteon documents that the local HTTP interface is unavailable for third-party controllers (including Home Assistant). Use Hub 2 (2245) or a PLM.
+- Modem-scoped ops without a hub selector still default to the **first** loaded hub
+- Concurrent multi-light control is sequential **per hub** (Hub 2 / protocol constraint)
+- RF devices can be slow or flaky; that is environmental, not multi-hub routing
+- **Insteon Hub 3 (BC01) beta is not supported** — no local HTTP for third-party controllers. Use Hub 2 (2245) or a PLM.
 
 ## Install (Home Assistant OS / Green)
 
 1. Copy `custom_components/insteon` into `/config/custom_components/insteon`.
-2. Confirm `manifest.json` points at your pyinsteon multi-modem branch (default: `patchg/pyinsteon@feat/multi-modem`).
+2. Confirm `manifest.json` points at your pyinsteon multi-modem commit/branch.
 3. Restart Home Assistant.
 4. If a core Insteon entry exists, note its settings; the custom component shadows core domain `insteon`.
 5. Add hubs via **Settings → Devices & services → Add integration → Insteon (Multi-Hub)**.
@@ -31,19 +39,19 @@ Requires a multi-modem **pyinsteon** fork:
 
 ```bash
 # from this repo root
-scp -r custom_components/insteon root@homeassistant.local:/config/custom_components/
-# or for Advanced SSH add-on user hassio + sudo:
-# tar czf - custom_components/insteon | ssh hassio@homeassistant.local 'sudo tar xzf - -C /config'
+tar czf - custom_components/insteon | ssh hassio@homeassistant.local 'sudo tar xzf - -C /config'
 ```
 
 ## Requirements
 
-See `custom_components/insteon/manifest.json`:
+See `custom_components/insteon/manifest.json`. Typical pins:
 
 ```
-pyinsteon @ git+https://github.com/patchg/pyinsteon.git@feat/multi-modem
-insteon-frontend-home-assistant==0.6.2
+pyinsteon @ git+https://github.com/patchg/pyinsteon.git@<multi-modem-commit>
+insteon-frontend-home-assistant==0.6.2  # fallback if vendored frontend missing
 ```
+
+This repo ships a **vendored** multi-hub frontend; HA serves that in preference to the PyPI package when present.
 
 ## License / upstream
 
@@ -51,4 +59,4 @@ Based on Home Assistant’s core `insteon` integration and [pyinsteon](https://g
 
 ## Version
 
-See `custom_components/insteon/manifest.json` (`version` field).
+See `custom_components/insteon/manifest.json` (`version` field). Current: **2026.7.6**.

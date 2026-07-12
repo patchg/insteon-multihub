@@ -38,16 +38,24 @@ def _scene_to_dict(scene):
     return {"name": scene["name"], "group": scene["group"], "devices": device_dict}
 
 
-def _primary_stack():
-    """Return the stack used for panel scene operations (first hub).
+def _stack_from_msg(msg: dict):
+    """Resolve stack for panel scene ops (optional multi-hub selectors)."""
+    entry_id = msg.get("config_entry_id")
+    modem_address = msg.get("modem_address")
+    return runtime.resolve_stack(
+        entry_id=entry_id,
+        modem_address=modem_address,
+        allow_fallback=not bool(entry_id or modem_address),
+    )
 
-    Scene group numbers are modem-local; until the panel grows a hub
-    selector, all scene APIs target the first registered stack.
-    """
-    return runtime.first_stack()
 
-
-@websocket_api.websocket_command({vol.Required(TYPE): "insteon/scenes/get"})
+@websocket_api.websocket_command(
+    {
+        vol.Required(TYPE): "insteon/scenes/get",
+        vol.Optional("config_entry_id"): str,
+        vol.Optional("modem_address"): str,
+    }
+)
 @websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_get_scenes(
@@ -55,8 +63,8 @@ async def websocket_get_scenes(
     connection: websocket_api.connection.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Get all Insteon scenes."""
-    stack = _primary_stack()
+    """Get Insteon scenes for one hub (default: first hub / legacy panel)."""
+    stack = _stack_from_msg(msg)
     if stack is None:
         connection.send_result(msg[ID], {})
         return
@@ -69,7 +77,12 @@ async def websocket_get_scenes(
 
 
 @websocket_api.websocket_command(
-    {vol.Required(TYPE): "insteon/scene/get", vol.Required("scene_id"): int}
+    {
+        vol.Required(TYPE): "insteon/scene/get",
+        vol.Required("scene_id"): int,
+        vol.Optional("config_entry_id"): str,
+        vol.Optional("modem_address"): str,
+    }
 )
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -78,8 +91,8 @@ async def websocket_get_scene(
     connection: websocket_api.connection.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Get an Insteon scene."""
-    stack = _primary_stack()
+    """Get an Insteon scene from a specific hub (default first hub)."""
+    stack = _stack_from_msg(msg)
     if stack is None:
         connection.send_result(
             msg[ID], {"name": "", "group": msg["scene_id"], "devices": {}}
@@ -98,6 +111,8 @@ async def websocket_get_scene(
         vol.Required("name"): str,
         vol.Required("scene_id"): int,
         vol.Required("links"): DeviceLinkSchema,
+        vol.Optional("config_entry_id"): str,
+        vol.Optional("modem_address"): str,
     }
 )
 @websocket_api.require_admin
@@ -107,8 +122,8 @@ async def websocket_save_scene(
     connection: websocket_api.connection.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Save an Insteon scene."""
-    stack = _primary_stack()
+    """Save an Insteon scene on a specific hub."""
+    stack = _stack_from_msg(msg)
     if stack is None:
         connection.send_error(
             msg[ID], "no_modem", "No Insteon modem is configured"
@@ -132,6 +147,8 @@ async def websocket_save_scene(
     {
         vol.Required(TYPE): "insteon/scene/delete",
         vol.Required("scene_id"): int,
+        vol.Optional("config_entry_id"): str,
+        vol.Optional("modem_address"): str,
     }
 )
 @websocket_api.require_admin
@@ -141,8 +158,8 @@ async def websocket_delete_scene(
     connection: websocket_api.connection.ActiveConnection,
     msg: dict,
 ) -> None:
-    """Delete an Insteon scene."""
-    stack = _primary_stack()
+    """Delete an Insteon scene on a specific hub."""
+    stack = _stack_from_msg(msg)
     if stack is None:
         connection.send_error(
             msg[ID], "no_modem", "No Insteon modem is configured"

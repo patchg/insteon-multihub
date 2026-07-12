@@ -40,6 +40,15 @@ class InsteonEntity(Entity):
         self._insteon_device_group = device.groups[group]
         self._insteon_device = device
 
+    async def _async_modem_command(self, coro):
+        """Run a device control coroutine under the owning modem's lock.
+
+        Prevents concurrent multi-entity HA scenes from racing Hub/PLM
+        command-ACK handling. See :func:`runtime.modem_command_lock`.
+        """
+        async with runtime.modem_command_lock(self._insteon_device.address):
+            return await coro
+
     @override
     def __hash__(self):
         """Return the hash of the Insteon Entity."""

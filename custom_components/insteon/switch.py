@@ -56,10 +56,14 @@ class InsteonSwitchEntity(InsteonEntity, SwitchEntity):
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn switch on."""
-        await self._insteon_device.async_on(group=self._insteon_device_group.group)
+        """Turn switch on (serialized per modem for multi-entity scenes)."""
+        await self._async_modem_command(
+            self._insteon_device.async_on(group=self._insteon_device_group.group)
+        )
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn switch off."""
-        await self._insteon_device.async_off(group=self._insteon_device_group.group)
+        """Turn switch off (serialized per modem for multi-entity scenes)."""
+        await self._async_modem_command(
+            self._insteon_device.async_off(group=self._insteon_device_group.group)
+        )

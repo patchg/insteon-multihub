@@ -63,7 +63,13 @@ X10_HOUSECODE_SCHEMA = vol.Schema({vol.Required(SRV_HOUSECODE): vol.In(HOUSECODE
 
 
 TRIGGER_SCENE_SCHEMA = vol.Schema(
-    {vol.Required(SRV_ALL_LINK_GROUP): vol.Range(min=0, max=255)}
+    {
+        vol.Required(SRV_ALL_LINK_GROUP): vol.Range(min=0, max=255),
+        # Multi-hub: target a specific config entry (required when >1 hub
+        # and the scene group lives on a non-first hub).
+        vol.Optional("config_entry_id"): cv.string,
+        vol.Optional(CONF_HOST): cv.string,
+    }
 )
 
 

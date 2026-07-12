@@ -16,6 +16,7 @@ from homeassistant.util.percentage import (
     ranged_value_to_percentage,
 )
 
+from . import runtime
 from .const import SIGNAL_ADD_ENTITIES
 from .entity import InsteonEntity
 from .utils import async_add_insteon_devices, async_add_insteon_entities
@@ -78,14 +79,19 @@ class InsteonFanEntity(InsteonEntity, FanEntity):
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn off the fan."""
-        await self._insteon_device.async_fan_off()
+        """Turn off the fan (serialized per modem)."""
+        await self._async_modem_command(self._insteon_device.async_fan_off())
 
     @override
     async def async_set_percentage(self, percentage: int) -> None:
-        """Set the speed percentage of the fan."""
-        if percentage == 0:
-            await self.async_turn_off()
-            return
-        on_level = math.ceil(percentage_to_ranged_value(SPEED_RANGE, percentage))
-        await self._insteon_device.async_on(group=2, on_level=on_level)
+        """Set the speed percentage of the fan (serialized per modem).
+
+        Uses one lock for the whole op so percentage==0 does not call
+        ``async_turn_off`` and re-enter the same non-reentrant lock.
+        """
+        async with runtime.modem_command_lock(self._insteon_device.address):
+            if percentage == 0:
+                await self._insteon_device.async_fan_off()
+                return
+            on_level = math.ceil(percentage_to_ranged_value(SPEED_RANGE, percentage))
+            await self._insteon_device.async_on(group=2, on_level=on_level)

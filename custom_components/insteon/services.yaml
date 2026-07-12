@@ -117,6 +117,18 @@ scene_on:
         number:
           min: 0
           max: 255
+    config_entry_id:
+      required: false
+      description: Multi-hub — Insteon config entry id of the modem that owns this scene group
+      example: "01KXBR7GNYK2QFDSW7NZJ9JXQP"
+      selector:
+        text:
+    host:
+      required: false
+      description: Multi-hub — hub IP as alternate to config_entry_id
+      example: "192.168.1.158"
+      selector:
+        text:
 scene_off:
   fields:
     group:
@@ -125,6 +137,16 @@ scene_off:
         number:
           min: 0
           max: 255
+    config_entry_id:
+      required: false
+      description: Multi-hub — Insteon config entry id of the modem that owns this scene group
+      selector:
+        text:
+    host:
+      required: false
+      description: Multi-hub — hub IP as alternate to config_entry_id
+      selector:
+        text:
 add_default_links:
   fields:
     entity_id:
@@ -132,3 +154,4 @@ add_default_links:
       example: "light.1a2b3c"
       selector:
         text:
+refresh_device_status:
