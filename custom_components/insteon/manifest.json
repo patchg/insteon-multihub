@@ -30,7 +30,7 @@
     "pypubsub"
   ],
   "requirements": [
-    "pyinsteon @ git+https://github.com/patchg/pyinsteon.git@6cec7687a015c0fd553aded79b62468d62cdd2f0",
+    "pyinsteon @ git+https://github.com/patchg/pyinsteon.git@multi-modem-2026.7.1",
     "insteon-frontend-home-assistant==0.6.2"
   ],
   "usb": [
