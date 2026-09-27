@@ -49,11 +49,11 @@ tar czf - custom_components/insteon | ssh hassio@homeassistant.local 'sudo tar x
 See `custom_components/insteon/manifest.json`. Typical pins:
 
 ```
-pyinsteon @ git+https://github.com/patchg/pyinsteon.git@multi-modem-2026.7.1
+pyinsteon @ git+https://github.com/patchg/pyinsteon.git@multi-modem-2026.9.1
 insteon-frontend-home-assistant==0.6.2  # fallback if vendored frontend missing
 ```
 
-- **pyinsteon multi-modem tag:** https://github.com/patchg/pyinsteon/releases/tag/multi-modem-2026.7.1  
+- **pyinsteon multi-modem tag:** https://github.com/patchg/pyinsteon/releases/tag/multi-modem-2026.9.1  
 - HA installs that dependency automatically when the custom component loads (needs outbound GitHub access).
 
 This repo ships a **vendored** multi-hub frontend; HA serves that in preference to the PyPI package when present.
@@ -64,4 +64,4 @@ Based on Home Assistant’s core `insteon` integration and [pyinsteon](https://g
 
 ## Version
 
-See `custom_components/insteon/manifest.json` (`version` field). Current: **2026.9.1** (schema serialization moved to `probatio` for Core 2026.9).
+See `custom_components/insteon/manifest.json` (`version` field). Current: **2026.9.2** (pyinsteon `multi-modem-2026.9.1`, rebased onto 1.7.0).
