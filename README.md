@@ -25,7 +25,9 @@ Requires a multi-modem **pyinsteon** fork:
 - Modem-scoped ops without a hub selector still default to the **first** loaded hub
 - Concurrent multi-light control is sequential **per hub** (Hub 2 / protocol constraint)
 - RF devices can be slow or flaky; that is environmental, not multi-hub routing
+- **Overlapping domains are unsupported.** Each hub must own an isolated powerline and RF domain (separate buildings, out of RF range, each device linked to only one hub). Two hubs on the same powerline or in RF range of each other, or the same device linked to both, is a known-bad configuration: both stacks query and read ALDBs, and a device with controller links to both hubs sends cleanup directs to both. That extra traffic has no back-off and degrades the mesh.
 - **Insteon Hub 3 (BC01) beta is not supported** — no local HTTP for third-party controllers. Use Hub 2 (2245) or a PLM.
+- On Core 2026.9+, schema serialization uses `probatio` (`voluptuous-serialize` is no longer installed). Older cores fall back to `voluptuous_serialize`.
 
 ## Install (Home Assistant OS / Green)
 
@@ -62,4 +64,4 @@ Based on Home Assistant’s core `insteon` integration and [pyinsteon](https://g
 
 ## Version
 
-See `custom_components/insteon/manifest.json` (`version` field). Current: **2026.7.6**.
+See `custom_components/insteon/manifest.json` (`version` field). Current: **2026.9.1** (schema serialization moved to `probatio` for Core 2026.9).

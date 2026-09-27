@@ -9,7 +9,6 @@ from pyinsteon.aldb.aldb_record import ALDBRecord
 from pyinsteon.constants import LinkStatus
 from pyinsteon.managers.link_manager import get_broken_links
 import voluptuous as vol
-import voluptuous_serialize
 
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
@@ -32,6 +31,7 @@ from ..const import (
     SIGNAL_REMOVE_DEVICE_OVERRIDE,
     TYPE,
 )
+from ..schema_serialize import serialize_schema
 from ..schemas import (
     build_device_override_schema,
     build_hub_schema,
@@ -228,12 +228,10 @@ async def websocket_get_modem_schema(
     config_data = config_entry.data
     if device := config_data.get(CONF_DEVICE):
         ports = await async_get_usb_ports(hass=hass)
-        plm_schema = voluptuous_serialize.convert(
-            build_plm_schema(ports=ports, device=device)
-        )
+        plm_schema = serialize_schema(build_plm_schema(ports=ports, device=device))
         connection.send_result(msg[ID], plm_schema)
     else:
-        hub_schema = voluptuous_serialize.convert(build_hub_schema(**config_data))
+        hub_schema = serialize_schema(build_hub_schema(**config_data))
         connection.send_result(msg[ID], hub_schema)
 
 
