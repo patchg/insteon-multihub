@@ -27,6 +27,7 @@ from homeassistant.const import (
     ENTITY_MATCH_ALL,
 )
 from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
@@ -169,9 +170,18 @@ def async_setup_services(hass: HomeAssistant) -> None:  # noqa: C901
             await async_x10_all_lights_on(housecode)
 
     def _stack_for_modem_service(service: ServiceCall):
-        """Resolve stack for modem-scoped services (multi-hub)."""
-        entry_id = service.data.get("config_entry_id")
-        host = service.data.get("host")
+        """Resolve the stack for scene_on / scene_off.
+
+        No selector keeps the first loaded hub. An explicit config_entry_id
+        or host that matches nothing raises and does not fall back. A loaded
+        entry id wins; host is used when the entry id was omitted or is not
+        loaded.
+        """
+        raw_entry_id = service.data.get("config_entry_id")
+        raw_host = service.data.get("host")
+        # Empty values are omitted, matching the documented default.
+        entry_id = raw_entry_id or None
+        host = raw_host or None
         if entry_id:
             stack = runtime.get_stack(entry_id)
             if stack is not None:
@@ -182,6 +192,12 @@ def async_setup_services(hass: HomeAssistant) -> None:  # noqa: C901
                     stack = runtime.get_stack(entry.entry_id)
                     if stack is not None:
                         return stack
+        if entry_id or host:
+            raise ServiceValidationError(
+                "No loaded Insteon hub matches "
+                f"config_entry_id={raw_entry_id!r} host={raw_host!r}; "
+                "not falling back to another hub"
+            )
         return runtime.first_stack()
 
     async def _async_trigger_all_link(
